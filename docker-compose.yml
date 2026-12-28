@@ -1,0 +1,62 @@
+# Usage: see "Run with Docker" in README.md. Ports are bound to localhost only.
+x-app: &app
+  build: .
+  image: churnops:local
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  mlflow:
+    <<: *app
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////state/mlflow.db
+      --artifacts-destination /state/artifacts
+      --allowed-hosts mlflow:5000,localhost:5000,127.0.0.1:5000
+    volumes: ["mlflow-state:/state"]
+    ports: ["127.0.0.1:5000:5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # One-off jobs: docker compose run --rm job <command>
+  job:
+    <<: *app
+    profiles: [job]
+    entrypoint: ["churnops"]
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      CHURNOPS_API_KEY: ${CHURNOPS_API_KEY:?set it in .env}
+    volumes: ["api-state:/state", "datasets:/data"]
+    depends_on:
+      mlflow: { condition: service_healthy }
+
+  api:
+    <<: *app
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      CHURNOPS_API_KEY: ${CHURNOPS_API_KEY:?set it in .env}
+    volumes: ["api-state:/state"]
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      mlflow: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes: ["./deploy/prometheus:/etc/prometheus:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+
+volumes:
+  mlflow-state:
+  api-state:
+  datasets:

@@ -1,0 +1,28 @@
+seed: 42
+
+model_name: churn-classifier
+
+split:            # by time: oldest rows train, newest rows test
+  validation_fraction: 0.2
+  test_fraction: 0.2
+
+costs:            # drives the decision threshold; replace with your business numbers
+  false_negative: 5.0   # churner we failed to contact
+  false_positive: 1.0   # retention offer wasted on a loyal customer
+
+gates:            # a candidate must pass every gate to become champion
+  min_roc_auc: 0.72
+  min_average_precision: 0.45
+  max_brier: 0.20
+  min_slice_roc_auc: 0.60
+  slice_columns: [contract, payment_method]
+  min_slice_rows: 150
+  min_improvement: 0.0  # candidate average precision minus champion's, on the same test set
+
+monitoring:
+  window_days: 7
+  min_rows: 300
+  psi_warn: 0.10
+  psi_alert: 0.25
+  min_labelled_rows: 200
+  min_live_roc_auc: 0.68

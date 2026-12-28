@@ -1,0 +1,54 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: pip install --no-deps -e .
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - run: pytest -n auto
+
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: checks
+    env:
+      CHURNOPS_API_KEY: ci-only-key
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build mlflow
+      - run: docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/p:ro" prom/prometheus:v3.1.0 check config /p/prometheus.yml
+      - run: docker compose up -d --wait mlflow api
+      - name: Train, serve, predict and monitor
+        run: |
+          docker compose run --rm job generate-data --out /data/customers.csv
+          docker compose run --rm job run --data /data/customers.csv
+          timeout 90 sh -c 'until curl -fs localhost:8000/health/ready; do sleep 2; done'
+          docker compose run --rm job simulate --url http://api:8000 --rows 1500
+          docker compose run --rm job monitor
+      - if: failure()
+        run: docker compose logs

@@ -1,0 +1,23 @@
+groups:
+  - name: churn-api
+    rules:
+      - alert: ApiDown
+        expr: up{job="churn-api"} == 0
+        for: 2m
+      - alert: NoModelLoaded
+        expr: up{job="churn-api"} == 1 unless on(instance) churnops_model_info
+        for: 5m
+      - alert: HighErrorRate
+        expr: >
+          sum(rate(churnops_requests_total{path="/predict",status=~"5.."}[5m]))
+          / sum(rate(churnops_requests_total{path="/predict"}[5m])) > 0.02
+        for: 5m
+      - alert: SlowPredictions
+        expr: >
+          histogram_quantile(0.95,
+          sum by (le) (rate(churnops_request_seconds_bucket{path="/predict"}[5m]))) > 0.25
+        for: 10m
+      - alert: ModelReloadFailing
+        expr: increase(churnops_model_reload_errors_total[10m]) > 3
+      - alert: PredictionLogFailing
+        expr: increase(churnops_prediction_log_errors_total[10m]) > 0
